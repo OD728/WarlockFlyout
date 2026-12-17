@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.4
+
+### New
+- Optional "Fade the button out of combat" (off by default). The whole button and its small reminder buttons fade to a faded opacity you set with +/- in the settings (default 25%). It returns to full opacity in combat, with a target, while a flyout is open, when the mouse is over the button, and while the settings window is open. It only changes opacity, so it works in combat.
+
 ## 2.3
 
 ### Fixed
