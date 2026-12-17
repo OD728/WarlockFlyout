@@ -26,6 +26,7 @@ local L = {
     pentagram = "Pentagram", shard = "Soul Shard",
     knowledge = "Demonic Knowledge", pact = "Demonic Pact", incinerate = "Incinerate", shadowflame = "Shadow and Flame",
     corner = "Shard badge: %s", showCount = "Show the shard number",
+    fade = "Fade the button out of combat", fadeKeep = "Opacity when faded: %d%%",
     warnShards = "Glow the shard badge below 2 shards", warnHealthstone = "Warn when I have no healthstone", noHealthstone = "No healthstone in your bags: right-click and create one",
     bottomright = "bottom right", bottomleft = "bottom left", topright = "top right", topleft = "top left",
     famWarlock = "Warlock", famBasic = "Basics", famClassic = "Classic", famQuality = "Quality",
@@ -50,6 +51,7 @@ if GetLocale and GetLocale() == "deDE" then
     L.pentagram, L.shard = "Pentagramm", "Seelensplitter"
     L.knowledge, L.pact, L.incinerate, L.shadowflame = "Dämonisches Wissen", "Dämonischer Pakt", "Verbrennen", "Schatten und Flamme"
     L.corner, L.showCount = "Splitter-Anzeige: %s", "Splitteranzahl anzeigen"
+    L.fade, L.fadeKeep = "Button außerhalb des Kampfes ausblenden", "Deckkraft im ausgeblendeten Zustand: %d%%"
     L.warnShards = "Splitter-Anzeige leuchtet bei weniger als 2 Splittern"
     L.warnHealthstone, L.noHealthstone = "Warnen, wenn ich keinen Gesundheitsstein habe", "Kein Gesundheitsstein in den Taschen: Rechtsklick und einen herstellen"
     L.bottomright, L.bottomleft, L.topright, L.topleft = "unten rechts", "unten links", "oben rechts", "oben links"
@@ -171,7 +173,7 @@ local function Panel(f, alpha, fillRole, edgeRole)
 end
 
 local DEFAULTS = { armorGlow = true, armor = true, soulLink = true, weaponStone = true, muteResting = false, armorPos = "auto", sacrifice = true, sacPos = "auto", theme = "warlock", locked = false, scale = 1, dir = "up", shown = true, border = "black", borderForever = "purple", picture = "pentagram",
-    corner = "bottomright", showCount = true, warnHealthstone = false, warnShards = false }
+    corner = "bottomright", showCount = true, warnHealthstone = false, warnShards = false, fade = false, fadeAlpha = 0.25 }
 
 local DEMONS = {
     { names = { "Summon Imp" }, id = 688, free = true },
@@ -1074,6 +1076,40 @@ local function UpdateArmor()
 end
 
 -- Border color and button picture, from the settings.
+local config
+
+-- Fade the whole button out when out of combat. Alpha only (no Show/Hide), so it is
+-- safe in combat. Full opacity in combat, with a target, with a flyout open, with the
+-- mouse over the button, or while the settings window is open.
+local fadeNow = 1
+local fadeFrame = CreateFrame("Frame")
+local function WantFull()
+    local ok, combat = pcall(UnitAffectingCombat, "player")
+    if ok and combat == true then return true end
+    if InCombatLockdown() then return true end
+    if UnitExists("target") then return true end
+    if demons:IsShown() or utils:IsShown() then return true end
+    if config and config:IsShown() then return true end
+    for _, fr in ipairs({ main, sac, armor }) do
+        local okm, over = pcall(fr.IsMouseOver, fr)
+        if okm and over == true then return true end
+    end
+    return false
+end
+fadeFrame:SetScript("OnUpdate", function(_, dt)
+    local goal = 1
+    if db.fade == true and not WantFull() then goal = tonumber(db.fadeAlpha) or 0.25 end
+    if fadeNow ~= goal then
+        -- Fade in quickly, out slowly.
+        local step = dt * (goal > fadeNow and 4 or 1.2)
+        fadeNow = goal > fadeNow and math.min(goal, fadeNow + step) or math.max(goal, fadeNow - step)
+        main:SetAlpha(fadeNow)
+    end
+end)
+local function ApplyFade()
+    if db.fade ~= true then fadeNow = 1 main:SetAlpha(1) end
+end
+
 local function ApplyLook()
     TintFace(main)
     TintFace(main.badge)
@@ -1096,7 +1132,6 @@ local function ApplyLook()
     UpdateWarning()
 end
 
-local config
 
 -- Switch the look live: rewrite the shared color tables, recolor everything
 -- registered with Themed, then redo the hex tints.
@@ -1582,6 +1617,30 @@ local function BuildConfig()
     local sizeRow = { Refresh = function() scaleText:SetText(("Size: %.1fx"):format(db.scale or 1)) end }
     w[#w + 1] = sizeRow
 
+    -- Fade out of combat (alpha only).
+    local fadeBox = Check(f, L.fade, scaleText, -10,
+        function() return db.fade == true end,
+        function(v) db.fade = v ApplyFade() end)
+    fadeBox:ClearAllPoints()
+    fadeBox:SetPoint("TOPLEFT", scaleText, "BOTTOMLEFT", -2, -10)
+    local fadeText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    fadeText:SetPoint("TOPLEFT", fadeBox, "BOTTOMLEFT", 2, -8)
+    local fplus = PanelButton(f, "+", 26)
+    local fminus = PanelButton(f, "-", 26)
+    fplus:SetPoint("RIGHT", theme, "RIGHT", 0, 0)
+    fplus:SetPoint("TOP", fadeBox, "BOTTOM", 0, -4)
+    fminus:SetPoint("RIGHT", fplus, "LEFT", -4, 0)
+    fplus.label:SetJustifyH("CENTER")
+    fminus.label:SetJustifyH("CENTER")
+    local function SetFade(d)
+        db.fadeAlpha = math.min(0.8, math.max(0, math.floor(((db.fadeAlpha or 0.25) + d) * 20 + 0.5) / 20))
+        fadeText:SetText(L.fadeKeep:format(math.floor(db.fadeAlpha * 100 + 0.5)))
+    end
+    fminus:SetScript("OnClick", function() SetFade(-0.05) end)
+    fplus:SetScript("OnClick", function() SetFade(0.05) end)
+    w[#w + 1] = fadeBox
+    w[#w + 1] = { Refresh = function() SetFade(0) end }
+
     -- Border color: its own section, one row of swatches per family. Click one to
     -- use it, hover for its name; the white ring marks the current color.
     local sec = CreateFrame("Frame", nil, f)
@@ -1665,7 +1724,7 @@ local function BuildConfig()
 
     local function FitHeight()
         local top, bottom = f:GetTop(), note:GetBottom()
-        local left = scaleText:GetBottom()
+        local left = fadeText:GetBottom()
         if bottom and left and left < bottom then bottom = left end
         if top and bottom then f:SetHeight(math.ceil(top - bottom + CFG_PAD)) end
     end
@@ -1849,6 +1908,8 @@ local function LoadSettings()
     db.warnHealthstone = db.warnHealthstone == true
     db.warnShards = db.warnShards == true
     db.sacrifice = db.sacrifice ~= false
+    db.fade = db.fade == true
+    db.fadeAlpha = math.min(0.8, math.max(0, tonumber(db.fadeAlpha) or 0.25))
     db.armor = db.armor ~= false
     db.armorGlow = db.armorGlow ~= false
     db.soulLink = db.soulLink ~= false
